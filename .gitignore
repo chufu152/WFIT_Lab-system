@@ -16,3 +16,6 @@ backend/target/
 *.iml
 .DS_Store
 Thumbs.db
+
+# 本机隔离验收工作目录（临时数据库、配置和本地提交副本）
+/.local-r13/

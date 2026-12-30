@@ -142,6 +142,7 @@ function appEnv(secrets, schema, port) {
     WFIT_DB_PASSWORD: secrets.dbPassword,
     WFIT_JWT_KEY: secrets.jwtKey,
     WFIT_FILE_KEY: secrets.fileKey,
+    WFIT_DEMO_ACCOUNTS: 'true',
     WFIT_ADMIN_PASSWORD: secrets.adminPassword,
     WFIT_TEACHER_PASSWORD: secrets.teacherPassword,
     WFIT_STUDENT_PASSWORD: secrets.studentPassword,
@@ -237,8 +238,8 @@ async function waitReady(app, secrets) {
     if (app.child.exitCode !== null) {
       throw new Error(`应用提前退出（exit=${app.child.exitCode}）\n${logTail(app.logPath)}`)
     }
-    last = await login(app.base, 'admin', secrets.adminPassword, 2000)
-    if (last.status === 200 && last.body?.token) return
+    last = await fetch(new URL('/readyz',app.base),{signal:AbortSignal.timeout(2000)}).catch(()=>({status:0}))
+    if (last.status === 200) return
     await sleep(350)
   }
   throw new Error(`应用在 45 秒内未就绪，最后响应 status=${last?.status}\n${logTail(app.logPath)}`)
@@ -293,20 +294,20 @@ async function bootRace(secrets, trials) {
       while (Date.now() - started < 25000) {
         for (const [index, app] of apps.entries()) {
           if (!ready[index] && app.child.exitCode === null) {
-            const response = await requestApi(app.base, 'GET', '/', { timeout: 600 })
+            const response = await fetch(new URL('/readyz',app.base), {signal:AbortSignal.timeout(600)}).catch(()=>({status:0}))
             ready[index] = response.status === 200
           }
         }
         if (apps.every((app, index) => ready[index] || app.child.exitCode !== null)) break
         await sleep(250)
       }
-      // Tomcat 可能先于 ApplicationRunner 响应首页；继续观察账号初始化是否完成。
+      // 保持原观察时长以捕捉异常退出，readyz 经 ApplicationRunner 完成后才会通过。
       await sleep(4500)
       const logText = apps.map(app => logTail(app.logPath, 20000)).join('\n')
       const duplicate = /Duplicate entry '[^']+' for key 'lab_account\.PRIMARY'/.test(logText)
       const failed = apps.filter(app => app.child.exitCode !== null && app.child.exitCode !== 0).length
       const accounts = +(adminSql('SELECT COUNT(*) FROM lab_account', schema) || 0)
-      const reproduced = duplicate || failed >= 1 || accounts !== 4
+      const reproduced = !ready.every(Boolean) || duplicate || failed >= 1 || accounts !== 4
       emit(reproduced ? 'ISSUE' : 'PASS', `B01-boot-race-trial-${trial}`, {
         instances: 2,
         start: '同一空库，两个 JVM 同时启动',
@@ -581,7 +582,7 @@ async function main() {
             .map(name => `${name}=${response.headers.get(name)}`)
         }
       }
-      for (let i = 0; i < 4; i++) {
+      for (let i = 0; i < 6; i++) {
         attempts.push({ kind: 'unknown', ...(await timed(missingUser)) })
         attempts.push({ kind: 'wrong-password', ...(await timed('student')) })
       }
@@ -589,11 +590,14 @@ async function main() {
         const sorted = [...values].sort((a, b) => a - b)
         return sorted[Math.floor(sorted.length / 2)]
       }
-      const unknownMedian = median(attempts.filter(a => a.kind === 'unknown').map(a => a.ms))
-      const wrongMedian = median(attempts.filter(a => a.kind === 'wrong-password').map(a => a.ms))
+      const unknownMedian = median(attempts.filter(a => a.kind === 'unknown' && a.status===401).map(a => a.ms))
+      const wrongMedian = median(attempts.filter(a => a.kind === 'wrong-password' && a.status===401).map(a => a.ms))
       const rateLimited = attempts.some(a => a.status === 429 || a.retryAfter)
       const jwtPayload = JSON.parse(Buffer.from(tokens.student.split('.')[1], 'base64url').toString('utf8'))
-      emit('OBSERVE', 'T07-auth-rate-limit-timing-jwt', {
+      const ok = attempts.length===12 && attempts.slice(0,10).every(a=>a.status===401) &&
+        attempts.slice(10).every(a=>a.status===429 && Number(a.retryAfter)>0) &&
+        jwtPayload.exp-jwtPayload.iat<=900 && Boolean(jwtPayload.jti)
+      emit(ok?'PASS':'ISSUE', 'T07-auth-rate-limit-timing-jwt', {
         failedLoginAttempts: attempts.length,
         statusCounts: countStatuses(attempts),
         rateLimited,

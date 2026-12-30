@@ -2,6 +2,14 @@
 
 实验室信息、课程、安全检查、三性实验认定、材料归档、报修、使用统计，以及预约、耗材、安全培训和开放管理。应用面向管理员、教师、学生、维修人员。
 
+## 上线候选版
+
+正式模式默认按人建号。首次启动先准备 WFIT_ACCOUNTS_FILE 和具名管理员。仅在隔离测试环境设置 WFIT_DEMO_ACCOUNTS=true 才会启用下文四个共享测试身份。演示版另有独立入口。
+
+- [账号、性能与幂等规则](docs/13-上线规则与验证口径.md)
+- [容量、浏览器与恢复结果](docs/14-上线演练与验收.md)
+- [部署、禁用账号及回滚手册](docs/15-部署与回滚.md)
+
 ## 本地演示
 
 Windows PowerShell 在项目根目录运行下列命令。需要 Java 17 JDK（含 javac）和 Node.js 24，不依赖 MySQL 或网络下载。
@@ -43,7 +51,9 @@ CREATE DATABASE IF NOT EXISTS wfit CHARACTER SET utf8mb4;
 |WFIT_DB_URL|默认 jdbc:mysql://localhost:3306/wfit?serverTimezone=Asia/Shanghai&characterEncoding=UTF-8|
 |WFIT_DB_USER、WFIT_DB_PASSWORD|数据库用户（默认 wfit）和必填密码|
 |WFIT_JWT_KEY、WFIT_FILE_KEY|两份不同的 32 字节随机值，各自编码为标准 Base64。文件密钥必须独立备份并跨重启保持不变|
-|WFIT_ADMIN_PASSWORD、WFIT_TEACHER_PASSWORD、WFIT_STUDENT_PASSWORD、WFIT_WORKER_PASSWORD|首次创建 admin、teacher、student、worker，至少 12 个字符且不超过 72 字节。不设置则跳过，已有账号不会重置|
+|WFIT_ACCOUNTS_FILE|正式模式的具名人员清单，格式见部署手册|
+|WFIT_JWT_TTL|JWT 秒数，默认 900，退出后撤销服务端会话|
+|WFIT_ADMIN_PASSWORD、WFIT_TEACHER_PASSWORD、WFIT_STUDENT_PASSWORD、WFIT_WORKER_PASSWORD|仅当 WFIT_DEMO_ACCOUNTS=true 时首次创建 admin、teacher、student、worker，至少 12 个字符且不超过 72 字节。不设置则跳过，已有账号不会重置|
 |WFIT_BIND、WFIT_PORT|默认 127.0.0.1、8080。向校内开放前配置 HTTPS、访问控制及备份|
 
 在 PowerShell 7 的全新隔离测试库中，可通过下面的示例在当前进程生成随机密钥。仅供首次测试，已有数据须使用原密钥。账号及数据库密码从受保护的运行环境注入。
@@ -69,7 +79,7 @@ node tools/preview/server.mjs --test
 
 第二条命令会短暂使用 8181 端口，先停止手动演示进程。它执行模拟身份、登记、并发时段互斥、安全检查、材料、维修及统计的接口检查。命令结束后演示数据自动丢弃。
 
-正式版冒烟只在独立测试库执行。先启动连接该测试库的应用，确认四个测试账号与当前进程的初始密码变量一致。运行下列脚本会向本机 8080 写入带 TEST 前缀的测试记录。执行后重启应用并按输出编号复核持久化。
+正式版冒烟只在独立测试库执行。仅在隔离环境打开 WFIT_DEMO_ACCOUNTS=true，启动连接该测试库的应用，确认四个测试账号与当前进程的初始密码变量一致。运行下列脚本会向本机 8080 写入带 TEST 前缀的测试记录。执行后重启应用并按输出编号复核持久化。
 
 ```powershell
 $env:WFIT_TEST_DATABASE = 'isolated'

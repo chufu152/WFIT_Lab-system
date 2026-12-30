@@ -32,7 +32,7 @@ public class Preview {
         String kind=path[0];
         var body=new HashMap<String,String>();
         for(int i=3;i<parts.length;i+=2)body.put(unpack(parts[i]),unpack(parts[i+1]));
-        var engine=new Rules(new Rules.User(actor,roles.get(actor)),rows,"worker"::equals);
+        var engine=new Rules(new Rules.User(actor,roles.get(actor)),rows,roles::get);
         if(method.equals("GET") && path.length==1){
             var results=new StringJoiner(";");
             engine.list(kind).forEach(r->results.add(encode(r)));

@@ -9,7 +9,6 @@ import java.util.*;
 import java.util.function.Supplier;
 import org.springframework.http.*;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
-import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.oauth2.jwt.*;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
@@ -19,24 +18,14 @@ import org.springframework.web.bind.annotation.*;
 public class Api {
     private final Store db;
     private final ObjectMapper mapper;
-    private final BCryptPasswordEncoder passwords;
-    private final JwtEncoder jwt;
     private final FileBox files;
-    public Api(Store db,ObjectMapper mapper,BCryptPasswordEncoder passwords,JwtEncoder jwt,FileBox files){
-        this.db=db;this.mapper=mapper;this.passwords=passwords;this.jwt=jwt;this.files=files;
+    public Api(Store db,ObjectMapper mapper,FileBox files){
+        this.db=db;this.mapper=mapper;this.files=files;
     }
 
     @ExceptionHandler(Rules.Problem.class)
     ResponseEntity<Map<String,String>> problem(Rules.Problem e){
         return ResponseEntity.status(e.code).body(Map.of("message",e.getMessage()));
-    }
-    @PostMapping("/login")
-    public Map<String,String> login(@RequestBody Map<String,String> in) {
-        String user=in.get("username"),pass=in.get("password");
-        String hash=user==null?null:db.hash(user);
-        Rules.check(hash!=null && pass!=null && pass.getBytes(StandardCharsets.UTF_8).length<=72 &&
-            passwords.matches(pass,hash),401,"账号或密码错误");
-        return Map.of("token",Application.issue(jwt,user),"role",db.role(user),"username",user);
     }
     private Map<String,String> decode(String json){
         try{return mapper.readValue(json,new TypeReference<Map<String,String>>(){});}
@@ -57,11 +46,22 @@ public class Api {
         catch(JsonProcessingException e){throw new IllegalStateException("幂等响应写入失败",e);}
     }
     // 原始 JSON 文本直接重放，避免 JSON 列规范化或字段顺序变化。
-    private Rules rules(Jwt principal){
-        String name=principal.getSubject();
-        String role=db.role(name);
+    private Rules.User user(Jwt principal){
+        String name=principal.getSubject(),role=db.role(name);
         Rules.check(role!=null,401,"账号不可用");
-        return new Rules(new Rules.User(name,role),db.all().stream().map(this::decode).toList(),db::role);
+        return new Rules.User(name,role);
+    }
+    private Rules rules(Jwt principal,List<String> rows){
+        return new Rules(user(principal),rows.stream().map(this::decode).toList(),db::role);
+    }
+    private List<String> dependencies(String kind,Map<String,String> body){
+        String lab=Objects.toString(body.get("lab"),"").strip();
+        return switch(kind){
+            case "labs" -> db.byKind("labs");
+            case "stocks" -> db.stock(Objects.toString(body.get("name"),"").strip());
+            case "bookings","courses","openings","devices","checks","repairs" -> db.byLab(lab);
+            default -> List.of();
+        };
     }
     private static String sha256Hex(String value){
         try{
@@ -138,8 +138,14 @@ public class Api {
     }
 
     @GetMapping("/{kind}")
-    public List<Map<String,String>> list(@AuthenticationPrincipal Jwt principal,@PathVariable String kind){
-        return rules(principal).list(kind);
+    public List<Map<String,String>> list(@AuthenticationPrincipal Jwt principal,@PathVariable String kind,
+            @RequestParam(required=false) Integer limit,@RequestParam(defaultValue="0") int offset,
+            @RequestParam(defaultValue="false") boolean count,jakarta.servlet.http.HttpServletResponse response){
+        Rules.check(offset>=0 && (limit==null ? offset==0 : limit>0 && limit<=200),400,"分页参数无效");
+        var u=user(principal);
+        if(count) response.setHeader("X-Total-Count",Long.toString(db.count(kind,u.role(),u.name())));
+        var rows=db.scoped(kind,u.role(),u.name(),limit,offset);
+        return new Rules(u,rows.stream().map(this::decode).toList(),db::role).list(kind);
     }
     @Transactional
     @PostMapping("/{kind}")
@@ -148,7 +154,7 @@ public class Api {
             @RequestHeader(value="Idempotency-Key",required=false) String idempotencyKey){
         return write(principal,"POST",kind,idempotencyKey,body,()->{
             lockForCreate(kind,body);
-            var rules=rules(principal);
+            var rules=rules(principal,dependencies(kind,body));
             var row=rules.create(kind,body);
             byte[] data=row.containsKey("filename")?files.pack(row,body.get("attachment")):null;
             db.insert(row.get("id"),kind,row.get("owner"),row.get("status"),encode(row));
@@ -165,7 +171,7 @@ public class Api {
             @RequestHeader(value="Idempotency-Key",required=false) String idempotencyKey){
         return write(principal,"PUT","labs/"+id,idempotencyKey,body,()->{
             db.lockRecord(id);
-            var rules=rules(principal);
+            var rules=rules(principal,db.byKind("labs"));
             long version=expectedVersion(rules.find("labs",id),ifMatch);
             var row=rules.edit(id,body);
             Rules.check(db.update(id,row.get("status"),encode(row),version)==1,409,"记录已被他人修改，请刷新后重试");
@@ -181,7 +187,8 @@ public class Api {
             var locked=db.lockRecord(id);
             Rules.check(locked!=null,404,"记录不存在");
             mutex(roomMutex((String)locked.get("lab")));
-            rules(principal).removable(kind,id);
+            Rules.check(kind.equals(locked.get("kind")) && locked.get("lab")!=null,404,"未找到记录");
+            rules(principal,db.byLab((String)locked.get("lab"))).removable(kind,id);
             db.delete(id);
             return ResponseEntity.noContent().build();
         });
@@ -191,7 +198,7 @@ public class Api {
     @PostMapping("/training/{id}/actions/quiz")
     public Map<String,String> quiz(@AuthenticationPrincipal Jwt principal,@PathVariable String id,
                                    @RequestBody Map<String,String> body){
-        return rules(principal).act("training",id,"quiz",body);
+        return rules(principal,db.one(id)).act("training",id,"quiz",body);
     }
 
     @Transactional
@@ -201,7 +208,7 @@ public class Api {
             @RequestHeader(value="Idempotency-Key",required=false) String idempotencyKey){
         return write(principal,"POST",kind+"/"+id+"/actions/"+action,idempotencyKey,body,()->{
             db.lockRecord(id);
-            var rules=rules(principal);
+            var rules=rules(principal,db.one(id));
             var row=rules.act(kind,id,action,body);
             if(!row.containsKey("id")) return ok(row);
             long version=Long.parseLong(row.get("version"));
@@ -217,13 +224,13 @@ public class Api {
     }
     @GetMapping("/repairs/{id}/progress")
     public List<Map<String,Object>> progress(@AuthenticationPrincipal Jwt principal,@PathVariable String id){
-        rules(principal).find("repairs",id);
+        rules(principal,db.one(id)).find("repairs",id);
         return db.progress(id);
     }
     @GetMapping("/{kind}/{id}/file")
     public ResponseEntity<byte[]> download(@AuthenticationPrincipal Jwt principal,@PathVariable String kind,
                                            @PathVariable String id){
-        var row=rules(principal).find(kind,id);
+        var row=rules(principal,db.one(id)).find(kind,id);
         Rules.check(row.containsKey("filename"),404,"没有附件");
         var filename=ContentDisposition.attachment().filename(row.get("filename"),StandardCharsets.UTF_8).build();
         return ResponseEntity.ok().contentType(MediaType.APPLICATION_OCTET_STREAM)

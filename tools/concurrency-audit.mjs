@@ -15,6 +15,10 @@ const OUT = process.env.WFIT_AUDIT_OUT || 'D:/WFIT_mysql/concurrency-audit'
 const readJson = path => JSON.parse(fs.readFileSync(path, 'utf8').replace(/^\uFEFF/, ''))
 const cfg = readJson(CONFIG)
 const secrets = readJson(TEST_ENV)
+const DB_PORT=process.env.WFIT_MYSQL_PORT || '3306'
+const admin=['-h','127.0.0.1','-P',DB_PORT,'-u',process.env.WFIT_MYSQL_ADMIN_USER||'root']
+if(process.env.WFIT_MYSQL_ADMIN_PASSWORD)process.env.MYSQL_PWD=process.env.WFIT_MYSQL_ADMIN_PASSWORD
+else admin.push('--skip-password')
 const BASE = cfg.base || 'http://127.0.0.1:18080'
 const BASE2 = cfg.base2 || ''
 const SCHEMA = cfg.schema
@@ -32,7 +36,7 @@ function emit(kind, name, detail) {
 function assert(ok, message) { if (!ok) throw new Error(message) }
 function sql(query, database = SCHEMA) {
   return execFileSync(MYSQL, [
-    '-h', '127.0.0.1', '-P', '3306', '-u', 'root', '--skip-password',
+    ...admin,
     '--default-character-set=utf8mb4', '-N', '-B', database, '-e', query
   ], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()
 }
@@ -289,7 +293,7 @@ async function main() {
 
   // 8. 旧 lab_lock 被外部事务持有 2 秒时，新写路径仍应立即完成。
   const blockedStock = await create('/api/v1/stocks', tokens.admin, { name: `锁等待-${UID}`, quantity: '0', threshold: '0' })
-  const holder = spawn(MYSQL, ['-h', '127.0.0.1', '-P', '3306', '-u', 'root', '--skip-password', SCHEMA, '-e',
+  const holder = spawn(MYSQL, [...admin, SCHEMA, '-e',
     'BEGIN;SELECT id FROM lab_lock WHERE id=1 FOR UPDATE;SELECT SLEEP(2);COMMIT;'], { stdio: 'ignore' })
   const holderExit = new Promise(resolve => holder.once('exit', resolve))
   await new Promise(r => setTimeout(r, 300))
@@ -310,7 +314,7 @@ async function main() {
 
   // 9. 外部事务按 lab_record -> lab_lock 加锁；应用已不读取 lab_lock，因此只等待记录锁释放。
   const deadlockStock = await create('/api/v1/stocks', tokens.admin, { name: `死锁-${UID}`, quantity: '1', threshold: '0' })
-  const reverse = spawn(MYSQL, ['-h', '127.0.0.1', '-P', '3306', '-u', 'root', '--skip-password', SCHEMA, '-e',
+  const reverse = spawn(MYSQL, [...admin, SCHEMA, '-e',
     `BEGIN;UPDATE lab_record SET state_name=state_name WHERE id='${deadlockStock.id}';SELECT SLEEP(1);SELECT id FROM lab_lock WHERE id=1 FOR UPDATE;COMMIT;`],
     { stdio: ['ignore', 'pipe', 'pipe'] })
   let reverseOutput = ''
@@ -378,9 +382,10 @@ async function bootRace(trials) {
         const fd = fs.openSync(logPath, 'w')
         const env = {
           ...process.env,
-          WFIT_DB_URL: `jdbc:mysql://127.0.0.1:3306/${schema}?serverTimezone=Asia/Shanghai&characterEncoding=UTF-8`,
+          WFIT_DB_URL: `jdbc:mysql://127.0.0.1:${DB_PORT}/${schema}?serverTimezone=Asia/Shanghai&characterEncoding=UTF-8`,
           WFIT_DB_USER: secrets.dbUser, WFIT_DB_PASSWORD: secrets.dbPassword,
           WFIT_JWT_KEY: secrets.jwtKey, WFIT_FILE_KEY: secrets.fileKey,
+          WFIT_DEMO_ACCOUNTS: 'true',
           WFIT_ADMIN_PASSWORD: secrets.adminPassword, WFIT_TEACHER_PASSWORD: secrets.teacherPassword,
           WFIT_STUDENT_PASSWORD: secrets.studentPassword, WFIT_WORKER_PASSWORD: secrets.workerPassword,
           WFIT_BIND: '127.0.0.1', WFIT_PORT: String(port)

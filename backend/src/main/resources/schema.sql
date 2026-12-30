@@ -60,3 +60,41 @@ CREATE TABLE IF NOT EXISTS lab_progress (
 -- 旧版本的全局锁行仅保留用于兼容既有数据库；当前写入路径不再使用。
 CREATE TABLE IF NOT EXISTS lab_lock (id INT PRIMARY KEY) ENGINE=InnoDB;
 INSERT IGNORE INTO lab_lock(id) VALUES (1);
+
+CREATE TABLE IF NOT EXISTS lab_disabled (
+  username VARCHAR(80) COLLATE utf8mb4_bin PRIMARY KEY
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE TABLE IF NOT EXISTS lab_session (
+  jti CHAR(36) PRIMARY KEY,
+  username VARCHAR(80) COLLATE utf8mb4_bin NOT NULL,
+  role_name VARCHAR(16) NOT NULL,
+  expires_at TIMESTAMP NOT NULL,
+  INDEX session_expiry(expires_at), INDEX session_user(username)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE TABLE IF NOT EXISTS lab_login_limit (
+  bucket VARCHAR(100) COLLATE utf8mb4_bin PRIMARY KEY,
+  attempts INT NOT NULL, deadline TIMESTAMP(6) NOT NULL,
+  INDEX limit_expiry(deadline)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE TABLE IF NOT EXISTS lab_maintenance (id INT PRIMARY KEY) ENGINE=InnoDB;
+INSERT IGNORE INTO lab_maintenance VALUES(1);
+
+-- Serialize additive migrations across nodes. Fail startup if the lock cannot be acquired.
+SELECT GET_LOCK(CONCAT('wfit_indexes:',LEFT(SHA2(DATABASE(),256),32)),60) INTO @idx_lock;
+SET @migration = IF(@idx_lock=1,'SELECT 1','SELECT * FROM wfit_migration_lock_failed');
+PREPARE migration FROM @migration;
+EXECUTE migration;
+DEALLOCATE PREPARE migration;
+SET @migration=IF(EXISTS(SELECT 1 FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='lab_idempotency' AND INDEX_NAME='idx_expiry'),'SELECT 1','ALTER TABLE lab_idempotency ADD INDEX idx_expiry(created_at)');
+PREPARE migration FROM @migration;
+EXECUTE migration;
+DEALLOCATE PREPARE migration;
+SET @migration=IF(EXISTS(SELECT 1 FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='lab_record' AND INDEX_NAME='idx_kind_time'),'SELECT 1','ALTER TABLE lab_record ADD INDEX idx_kind_time(kind,added_at DESC,id DESC), ADD INDEX idx_owner_time(kind,owner_name,added_at DESC,id DESC)');
+PREPARE migration FROM @migration;
+EXECUTE migration;
+DEALLOCATE PREPARE migration;
+SET @migration=IF(EXISTS(SELECT 1 FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='lab_record' AND INDEX_NAME='idx_lab'),'SELECT 1','ALTER TABLE lab_record ADD COLUMN room_hash BINARY(32) GENERATED ALWAYS AS (UNHEX(SHA2(JSON_UNQUOTE(JSON_EXTRACT(payload,''$.lab'')),256))) VIRTUAL, ADD INDEX idx_lab(room_hash,kind)');
+PREPARE migration FROM @migration;
+EXECUTE migration;
+DEALLOCATE PREPARE migration;
+DO RELEASE_LOCK(CONCAT('wfit_indexes:',LEFT(SHA2(DATABASE(),256),32)));

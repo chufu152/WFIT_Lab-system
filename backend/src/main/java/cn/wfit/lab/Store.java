@@ -14,9 +14,47 @@ public interface Store {
             "ON DUPLICATE KEY UPDATE username=username")
     void addAccount(@Param("name") String name,@Param("hash") String hash,@Param("role") String role);
 
-    @Select("SELECT CAST(JSON_SET(payload,'$.version',CAST(version AS CHAR CHARACTER SET utf8mb4)) " +
-            "AS CHAR CHARACTER SET utf8mb4) FROM lab_record ORDER BY added_at DESC")
-    List<String> all();
+    @Select("SELECT a.password_hash FROM lab_account a LEFT JOIN lab_disabled d ON a.username=d.username "+
+            "WHERE a.username=#{username} AND d.username IS NULL")
+    String activeHash(String username);
+    String ROW="SELECT CAST(JSON_SET(payload,'$.version',CAST(version AS CHAR CHARACTER SET utf8mb4)) " +
+            "AS CHAR CHARACTER SET utf8mb4) FROM lab_record ";
+    @Select(ROW+"WHERE id=#{id}")
+    List<String> one(String id);
+    @Select(ROW+"WHERE kind=#{kind}")
+    List<String> byKind(String kind);
+    @Select(ROW+"WHERE room_hash=UNHEX(SHA2(#{lab},256))")
+    List<String> byLab(String lab);
+    @Select(ROW+"WHERE kind='stocks' AND JSON_UNQUOTE(payload->'$.name')=#{name}")
+    List<String> stock(String name);
+
+    // Static SQL fragments only. Never use column names supplied by the request.
+    String SCOPE="""
+        WHERE kind=#{kind}
+        <choose>
+          <when test="role == 'ADMIN' or kind == 'labs' or kind == 'openings'"/>
+          <when test="kind == 'training' and (role == 'TEACHER' or role == 'STUDENT')"/>
+          <when test="kind == 'courses' and role == 'TEACHER'">
+            AND BINARY payload->>'$.teacher'=BINARY #{name}
+          </when>
+          <when test="kind == 'courses' and role == 'STUDENT'">
+            AND FIND_IN_SET(BINARY #{name},BINARY payload->>'$.students')>0
+          </when>
+          <when test="kind == 'repairs' and role == 'WORKER'">
+            AND (BINARY owner_name=BINARY #{name} OR BINARY payload->>'$.worker'=BINARY #{name})
+          </when>
+          <when test="kind == 'materials' or kind == 'bookings' or kind == 'reviews' or kind == 'repairs'">
+            AND owner_name=#{name} AND BINARY owner_name=BINARY #{name}
+          </when>
+          <otherwise>AND 1=0</otherwise>
+        </choose>
+        """;
+    @Select("<script>"+ROW+SCOPE+" ORDER BY added_at DESC,id DESC "+
+        "<if test='limit != null'> LIMIT #{limit} OFFSET #{offset}</if></script>")
+    List<String> scoped(@Param("kind") String kind,@Param("role") String role,@Param("name") String name,
+                        @Param("limit") Integer limit,@Param("offset") int offset);
+    @Select("<script>SELECT COUNT(*) FROM lab_record "+SCOPE+"</script>")
+    long count(@Param("kind") String kind,@Param("role") String role,@Param("name") String name);
     @Insert("INSERT INTO lab_record(id,kind,owner_name,state_name,payload) VALUES(#{id},#{kind},#{owner},#{status},#{json})")
     void insert(@Param("id") String id,@Param("kind") String kind,@Param("owner") String owner,
                 @Param("status") String status,@Param("json") String json);

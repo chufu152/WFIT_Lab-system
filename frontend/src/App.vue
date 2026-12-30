@@ -11,6 +11,7 @@ const auth=ref<Row>({}), account=ref(''), password=ref('')
 const key=ref('home'), menu=ref(false), busy=ref(false), error=ref('')
 const data=ref<Record<string,Row[]>>({}), query=ref(''), filters=ref<Row>({})
 const modal=ref(false),action=ref(''),target=ref<Row>({}),form=ref<Row>({}),detail=ref<Row>()
+const counts=ref<Record<string,number>>({})
 const page=ref(1), chart=ref<HTMLElement>(), submissionKey=ref(''), progressHistory=ref<Row[]>([])
 const role=computed(()=>auth.value.role), current=computed(()=>pages[key.value])
 const nav=computed(()=>Object.keys(pages).filter(k=>pages[k].roles.split(' ').includes(role.value)))
@@ -37,23 +38,46 @@ function values(field:string){
 }
 function go(k:string){
   key.value=k; query.value='';filters.value={};page.value=1;menu.value=false;detail.value=undefined
+  if(auth.value.token)run(refresh)
 }
-function logout(){
-  auth.value={};data.value={};password.value='';form.value={};target.value={};modal.value=false;go('home');error.value=''
+async function logout(){
+  if(!auth.value.token)return
+  busy.value=true
+  try{await request('logout',auth.value,'POST')}
+  catch(e){if(!(e as Error).message.startsWith('会话已过期'))ElMessage.warning('服务端退出未确认，请联系管理员撤销会话')}
+  finally{resetSession();busy.value=false}
+}
+function resetSession(){
+  progressHistory.value=[];submissionKey.value=''
+  auth.value={};counts.value={};data.value={};password.value='';form.value={};target.value={};modal.value=false;go('home');error.value=''
 }
 async function run(fn:()=>Promise<void>){
   if(busy.value)return
   busy.value=true
   try{await fn()}catch(e){
     const msg=(e as Error).message
-    if(msg.startsWith('会话已过期'))logout()
+    if(msg.startsWith('会话已过期'))resetSession()
     ElMessage.error(msg)
   }finally{busy.value=false}
 }
 async function refresh(){
   try{
-    const results=await Promise.all(cards.value.map(async k=>[k,await request(k,auth.value)]))
-    data.value=Object.fromEntries(results);error.value=''
+    const home=key.value==='home'
+    const modules=home?cards.value:key.value==='stats'?['labs','courses','bookings','devices']:[...new Set(['labs',key.value])]
+    const session=auth.value
+    const count:Record<string,number>={}
+    const results=await Promise.all(modules.map(async k=>{
+      const size=home?7:200
+      const first:Row[]=await request(k+'?limit='+size+'&count=true',session,'GET',undefined,false,{},n=>count[k]=n)
+      // Keep the home screen bounded. Load only the selected module for client-side filters.
+      if(!home)for(let offset=size; offset<count[k]; offset+=size){
+        const batch:Row[]=await request(k+'?limit='+size+'&offset='+offset,session)
+        first.push(...batch)
+        if(batch.length<size)break
+      }
+      return [k,first]
+    }))
+    if(auth.value===session){data.value=Object.fromEntries(results);counts.value=count;error.value=''}
   }catch(e){error.value='数据加载失败，请刷新重试';throw e}
 }
 function login(){
@@ -209,7 +233,7 @@ onUnmounted(()=>{window.removeEventListener('resize',resize);graph?.dispose()})
         <template v-if="key==='home'">
           <div class="cards">
             <button v-for="k in cards.filter(x=>['labs','courses','repairs','checks','bookings'].includes(x)).slice(0,4)" :key="k" @click="go(k)" :disabled="busy">
-              <span>{{pages[k].title}}<b>↗</b></span><strong>{{data[k]?.length??'—'}}</strong><small>条记录</small>
+              <span>{{pages[k].title}}<b>↗</b></span><strong>{{counts[k]??data[k]?.length??'—'}}</strong><small>条记录</small>
             </button>
           </div>
           <section class="panel"><h3>近期登记</h3>
