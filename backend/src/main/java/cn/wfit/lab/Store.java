@@ -2,6 +2,7 @@ package cn.wfit.lab;
 
 import org.apache.ibatis.annotations.*;
 import java.util.List;
+import java.util.Map;
 
 @Mapper
 public interface Store {
@@ -25,6 +26,7 @@ public interface Store {
     void delete(String id);
     @Insert("INSERT INTO lab_file(record_id,ciphertext) VALUES(#{id},#{data})")
     void saveFile(@Param("id") String id,@Param("data") byte[] data);
+    // 返回 byte[] 的映射方法会被 MyBatis 当作多行单字节结果处理，改为单行 Map 取回字节。
     @Select("SELECT ciphertext FROM lab_file WHERE record_id=#{id}")
-    byte[] file(String id);
+    Map<String,Object> file(String id);
 }

@@ -99,6 +99,6 @@ public class Api {
         var filename=ContentDisposition.attachment().filename(row.get("filename"),StandardCharsets.UTF_8).build();
         return ResponseEntity.ok().contentType(MediaType.APPLICATION_OCTET_STREAM)
                 .header(HttpHeaders.CONTENT_DISPOSITION,filename.toString())
-                .body(files.unpack(id,db.file(id)));
+                .body(files.unpack(id,(byte[])db.file(id).get("ciphertext")));
     }
 }
