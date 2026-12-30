@@ -19,8 +19,10 @@ public class RulesCheck {
         return map;
     }
     private final List<Map<String,String>> rows=new ArrayList<>();
+    private final Map<String,String> roles=Map.of("admin","ADMIN","teacher","TEACHER","student","STUDENT",
+            "student2","STUDENT","stu","STUDENT","worker","WORKER","other","WORKER");
     private Rules as(String login,String role){
-        return new Rules(new Rules.User(login,role),rows,"worker"::equals);
+        return new Rules(new Rules.User(login,role),rows,roles::get);
     }
     private final Rules admin=as("admin","ADMIN"),teacher=as("teacher","TEACHER"),
             student=as("student","STUDENT"),worker=as("worker","WORKER");
@@ -50,6 +52,12 @@ public class RulesCheck {
         admin.removable("openings",opening.get("id"));
         expect(student.list("openings").size()==1,"F11 open");
         rows.add(admin.create("courses",slot("09:00","10:00")));
+        var badTeacher=slot("13:00","14:00");
+        badTeacher.put("teacher","ghost");
+        fail(400,()->admin.create("courses",badTeacher),"F02 invalid teacher");
+        var badStudent=slot("14:00","15:00");
+        badStudent.put("students","student,ghost");
+        fail(400,()->admin.create("courses",badStudent),"F02 invalid student");
         expect(student.list("courses").size()==1 && !student.list("courses").get(0).containsKey("students"),"F02 personal timetable");
         expect(as("stu","STUDENT").list("courses").isEmpty(),"F02 exact membership");
         fail(409,()->teacher.create("courses",slot("08:30","09:30")),"F02 overlap");

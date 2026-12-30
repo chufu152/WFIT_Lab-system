@@ -4,11 +4,13 @@ import {randomUUID} from 'node:crypto'
 import {totals,ratio} from '../frontend/src/model.ts'
 const preview=process.argv.includes('--preview')
 if(!preview)assert.equal(process.env.WFIT_TEST_DATABASE,'isolated','仅允许在独立测试库中运行')
-const base=preview?'http://127.0.0.1:8181/api/v1/':'http://127.0.0.1:8080/api/v1/'
+const base=process.env.WFIT_TEST_BASE || (preview?'http://127.0.0.1:8181/api/v1/':'http://127.0.0.1:8080/api/v1/')
 const tokens={}
+let keySeq=0
 async function call(user,path,body,expected=200,binary=false){
   const headers={'Content-Type':'application/json'}
   if(user)headers.Authorization='Bearer '+tokens[user]
+  if(body && path!=='login')headers['Idempotency-Key']=`smoke-${++keySeq}-${randomUUID()}`
   const result=await fetch(base+path,{method:body?'POST':'GET',headers,body:JSON.stringify(body),signal:AbortSignal.timeout(20000)})
   assert.equal(result.status,expected,user+' '+path+' HTTP '+result.status)
   if(!result.ok)return
@@ -33,8 +35,9 @@ const dims={lab,semester:'模拟学期',college:'模拟学院'}
 const slot={...dims,start:'2027-01-01T09:00',end:'2027-01-01T11:00'}
 const course={...slot,course:'[模拟] 实验课',teacher:'teacher',students:'student'}
 await call('admin','openings',{...slot,end:'2027-01-01T16:00'})
-const statuses=await Promise.all([0,1].map(async()=> (await fetch(base+'courses',{
-  method:'POST',headers:{Authorization:'Bearer '+tokens.teacher,'Content-Type':'application/json'},
+const statuses=await Promise.all([0,1].map(async i=> (await fetch(base+'courses',{
+  method:'POST',headers:{Authorization:'Bearer '+tokens.teacher,'Content-Type':'application/json',
+    'Idempotency-Key':`smoke-course-${i}-${randomUUID()}`},
   body:JSON.stringify(course),signal:AbortSignal.timeout(20000)
 })).status))
 assert.deepEqual(statuses.sort(),[200,409])

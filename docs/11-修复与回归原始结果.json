@@ -1,0 +1,260 @@
+{
+  "uid": "mya47spccdd8",
+  "stamp": "2026-12-30T12-32-33-552Z",
+  "counts": {
+    "ENV": 1,
+    "PASS": 12,
+    "OBSERVE": 1
+  },
+  "results": [
+    {
+      "kind": "ENV",
+      "id": "runtime",
+      "at": "2026-12-30T12:32:39.978Z",
+      "node": "v22.23.2",
+      "mysql": "8.0.29",
+      "mysqlAccountCount": 4,
+      "isolation": "REPEATABLE-READ",
+      "innodbLockWaitTimeoutSeconds": 50,
+      "jar": "lab-1.0.0.jar",
+      "jarModifiedAt": "2026-12-30T12:28:10.394Z",
+      "appPort": 3131,
+      "bootRaceTrials": 3,
+      "note": "仅使用临时隔离库和临时实例；未读取生产配置。"
+    },
+    {
+      "kind": "PASS",
+      "id": "T01-whitespace-lock-labs",
+      "at": "2026-12-30T12:32:40.974Z",
+      "concurrency": 2,
+      "delay": "隔离库 BEFORE INSERT 触发器 SLEEP(0.8)，位于业务快照读取之后、插入提交之前",
+      "inputs": [
+        "labs.lab=PLRACE-mya47spccdd8-L",
+        "labs.lab=\" PLRACE-mya47spccdd8-L \""
+      ],
+      "statuses": {
+        "200": 1,
+        "409": 1
+      },
+      "persistedRows": 1,
+      "distinctIds": 1,
+      "expected": "恰好 1×200、1×409、库中 1 条；互斥键应基于 trim 后编号",
+      "actual": "符合预期"
+    },
+    {
+      "kind": "PASS",
+      "id": "T02-whitespace-lock-courses",
+      "at": "2026-12-30T12:32:41.873Z",
+      "concurrency": 2,
+      "delay": "隔离库 BEFORE INSERT 触发器 SLEEP(0.8)，位于业务快照读取之后、插入提交之前",
+      "inputs": [
+        "courses.lab=PL-ROOM-mya47spccdd8",
+        "courses.lab=\" PL-ROOM-mya47spccdd8 \"",
+        "start=2027-06-01T09:00",
+        "end=2027-06-01T11:00"
+      ],
+      "statuses": {
+        "200": 1,
+        "409": 1
+      },
+      "persistedRows": 1,
+      "expected": "恰好 1×200、1×409、库中 1 条；同时段同实验室不得重复",
+      "actual": "符合预期"
+    },
+    {
+      "kind": "PASS",
+      "id": "T03-overlong-mutex-key-500",
+      "at": "2026-12-30T12:32:41.906Z",
+      "cases": [
+        {
+          "name": "admin-create-lab",
+          "input": "lab=L×200",
+          "status": 200,
+          "bodyExcerpt": "{\"kind\":\"labs\",\"id\":\"11d37bce-9da8-47e3-8b3b-823494fcb886\",\"owner\":\"admin\",\"created\":\"2026-12-30T20:32:41.880938400\",\"lab\":\"LLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLL"
+        },
+        {
+          "name": "student-create-repair-padded-lab",
+          "input": "lab=space×180 + PL-ROOM-mya47spccdd8",
+          "status": 200,
+          "bodyExcerpt": "{\"kind\":\"repairs\",\"id\":\"47994654-533e-4710-bd51-64cb27d3c383\",\"owner\":\"student\",\"created\":\"2026-12-30T20:32:41.897086\",\"lab\":\"PL-ROOM-mya47spccdd8\",\"equipment\":"
+        }
+      ],
+      "statuses": {
+        "200": 2
+      },
+      "expected": "超长/带首尾空格输入应返回明确 4xx，或规范化后按规则成功；不得返回 500",
+      "actual": "未出现 500"
+    },
+    {
+      "kind": "PASS",
+      "id": "T04-optional-idempotency-duplicates",
+      "at": "2026-12-30T12:32:41.973Z",
+      "requests": 2,
+      "idempotencyHeader": "未携带",
+      "statuses": {
+        "400": 2
+      },
+      "persistedRows": 0,
+      "distinctIds": 0,
+      "expected": "写请求必须携带 Idempotency-Key；缺失时返回 400/428 且不写入业务记录",
+      "actual": "缺失幂等键已被拒绝且未落库"
+    },
+    {
+      "kind": "PASS",
+      "id": "T05-course-account-validation",
+      "at": "2026-12-30T12:32:41.987Z",
+      "input": {
+        "teacher": "pl_missing_teacher_mya47spccdd8",
+        "students": "pl_missing_student_mya47spccdd8,worker"
+      },
+      "createStatus": 400,
+      "createdRecordId": null,
+      "visibility": null,
+      "expected": "教师/学生账号字段应校验存在且角色匹配，非法返回 400；若允许外部字符串，需明确业务口径",
+      "actual": "已拒绝非法账号"
+    },
+    {
+      "kind": "PASS",
+      "id": "T06-repair-finish-history",
+      "at": "2026-12-30T12:32:42.084Z",
+      "progressEvents": 2,
+      "feedbacks": [
+        "已更换部件-mya47spccdd8",
+        "开始维修-mya47spccdd8"
+      ],
+      "finishFeedbackInHistory": true,
+      "recordFeedback": "已更换部件-mya47spccdd8",
+      "recordStatus": "已完成",
+      "expectedByContract": "全过程留痕：进度历史包含 progress 和 finish 两条事件，且主记录保留完成反馈与“已完成”状态"
+    },
+    {
+      "kind": "OBSERVE",
+      "id": "T07-auth-rate-limit-timing-jwt",
+      "at": "2026-12-30T12:32:42.891Z",
+      "failedLoginAttempts": 8,
+      "statusCounts": {
+        "401": 8
+      },
+      "rateLimited": false,
+      "retryAfterObserved": false,
+      "medianMs": {
+        "unknownUser": 11.9,
+        "wrongPassword": 189.9,
+        "ratioUnknownToWrong": 0.063
+      },
+      "jwt": {
+        "issuedAt": 1798633959,
+        "expiresAt": 1798641159,
+        "ttlSeconds": 7200,
+        "hasJti": false
+      },
+      "expected": "应用层若承诺防爆破应出现 429/锁定或明确依赖网关限流；未知账号与错误密码耗时不应形成明显枚举差异；JWT 有效期应符合安全要求",
+      "note": "限流与 HTTPS 还可能由反向代理提供，需结合部署配置确认；时序差为代码观察，不作为唯一阻断依据。"
+    },
+    {
+      "kind": "PASS",
+      "id": "G01-training-answer-hidden",
+      "at": "2026-12-30T12:32:42.955Z",
+      "studentSees": true,
+      "adminSees": true,
+      "answerHidden": true,
+      "quizStatus": 200,
+      "quizResult": "通过",
+      "expected": "学生与管理员均可见培训；学生响应不含 answer；答对返回“通过”"
+    },
+    {
+      "kind": "PASS",
+      "id": "G02-file-isolation",
+      "at": "2026-12-30T12:32:43.015Z",
+      "ownerStatus": 200,
+      "ownerBytesMatchFixture": true,
+      "ownerByteLength": 68,
+      "otherTeacherStatus": 404,
+      "expected": "所有者下载 200 且字节与上传一致；其他账号下载 404 且无文件内容"
+    },
+    {
+      "kind": "PASS",
+      "id": "G03-fake-png-rejected",
+      "at": "2026-12-30T12:32:43.080Z",
+      "status": 400,
+      "persistedRows": 0,
+      "expected": "400 文件格式不符合要求，且不写入主记录"
+    },
+    {
+      "kind": "PASS",
+      "id": "B01-boot-race-trial-1",
+      "at": "2026-12-30T12:32:52.278Z",
+      "instances": 2,
+      "start": "同一空库，两个 JVM 同时启动",
+      "ready": [
+        true,
+        true
+      ],
+      "failedInstances": 0,
+      "accountRows": 4,
+      "duplicateAccountKey": false,
+      "expected": "双实例均能正常启动或安全退出；账号恰好 4 个且无 Duplicate entry",
+      "consequenceIfFailed": "启动失败实例退出或账号初始化不完整",
+      "logFiles": [
+        "boot-2026-12-30T12-32-33-552Z-1-1.log",
+        "boot-2026-12-30T12-32-33-552Z-1-2.log"
+      ]
+    },
+    {
+      "kind": "PASS",
+      "id": "B01-boot-race-trial-2",
+      "at": "2026-12-30T12:33:09.619Z",
+      "instances": 2,
+      "start": "同一空库，两个 JVM 同时启动",
+      "ready": [
+        true,
+        true
+      ],
+      "failedInstances": 0,
+      "accountRows": 4,
+      "duplicateAccountKey": false,
+      "expected": "双实例均能正常启动或安全退出；账号恰好 4 个且无 Duplicate entry",
+      "consequenceIfFailed": "启动失败实例退出或账号初始化不完整",
+      "logFiles": [
+        "boot-2026-12-30T12-32-33-552Z-2-1.log",
+        "boot-2026-12-30T12-32-33-552Z-2-2.log"
+      ]
+    },
+    {
+      "kind": "PASS",
+      "id": "B01-boot-race-trial-3",
+      "at": "2026-12-30T12:33:26.164Z",
+      "instances": 2,
+      "start": "同一空库，两个 JVM 同时启动",
+      "ready": [
+        true,
+        true
+      ],
+      "failedInstances": 0,
+      "accountRows": 4,
+      "duplicateAccountKey": false,
+      "expected": "双实例均能正常启动或安全退出；账号恰好 4 个且无 Duplicate entry",
+      "consequenceIfFailed": "启动失败实例退出或账号初始化不完整",
+      "logFiles": [
+        "boot-2026-12-30T12-32-33-552Z-3-1.log",
+        "boot-2026-12-30T12-32-33-552Z-3-2.log"
+      ]
+    },
+    {
+      "kind": "SUMMARY",
+      "id": "prelaunch",
+      "at": "2026-12-30T12:33:37.878Z",
+      "pass": 12,
+      "issue": 0,
+      "observe": 1,
+      "error": 0,
+      "fatal": 0,
+      "warn": 0,
+      "exitCode": 0,
+      "resultFiles": [
+        "D:\\WFIT_mysql\\prelaunch-audit\\prelaunch-result-2026-12-30T12-32-33-552Z.txt",
+        "D:\\WFIT_mysql\\prelaunch-audit\\prelaunch-result-2026-12-30T12-32-33-552Z.json"
+      ]
+    }
+  ]
+}

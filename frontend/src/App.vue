@@ -11,7 +11,7 @@ const auth=ref<Row>({}), account=ref(''), password=ref('')
 const key=ref('home'), menu=ref(false), busy=ref(false), error=ref('')
 const data=ref<Record<string,Row[]>>({}), query=ref(''), filters=ref<Row>({})
 const modal=ref(false),action=ref(''),target=ref<Row>({}),form=ref<Row>({}),detail=ref<Row>()
-const page=ref(1), chart=ref<HTMLElement>()
+const page=ref(1), chart=ref<HTMLElement>(), submissionKey=ref(''), progressHistory=ref<Row[]>([])
 const role=computed(()=>auth.value.role), current=computed(()=>pages[key.value])
 const nav=computed(()=>Object.keys(pages).filter(k=>pages[k].roles.split(' ').includes(role.value)))
 const groups=computed(()=>[...new Set(nav.value.map(k=>pages[k].group))])
@@ -64,10 +64,11 @@ function login(){
   })
 }
 async function open(op='',row:Row={}){
+  submissionKey.value=crypto.randomUUID()
   if(op==='remove'){
     try{await ElMessageBox.confirm('确认移除 '+row.lab+' 的这条记录？','确认操作',{type:'warning'})}catch{return}
     const path=key.value+'/'+row.id
-    return run(async()=>{await request(path,auth.value,'DELETE');ElMessage.success('已移除');await refresh()})
+    return run(async()=>{await request(path,auth.value,'DELETE',undefined,false,{'Idempotency-Key':submissionKey.value});ElMessage.success('已移除');await refresh()})
   }
   if(op==='reserve'){go('bookings');op=''}
   target.value=row;action.value=op
@@ -108,8 +109,10 @@ function submit(){
     if(body.attachment)body.filename=form.value.filename
     const op=action.value,id=target.value.id
     const path=key.value+(op==='edit'?'/'+id:op?'/'+id+'/actions/'+op:'')
-    const result=await request(path,auth.value,op==='edit'?'PUT':'POST',body)
-    modal.value=false;form.value={};page.value=1
+    const extra:Row={'Idempotency-Key':submissionKey.value || (submissionKey.value=crypto.randomUUID())}
+    if(op==='edit')extra['If-Match']=target.value.version
+    const result=await request(path,auth.value,op==='edit'?'PUT':'POST',body,false,extra)
+    modal.value=false;form.value={};page.value=1;submissionKey.value=''
     if(op==='quiz'){
       ElMessage({message:'本次考核'+result.result,type:result.result==='通过'?'success':'warning'})
     }else{
@@ -117,6 +120,10 @@ function submit(){
       await refresh()
     }
   })
+}
+function showDetail(row:Row){
+  detail.value=row;progressHistory.value=[]
+  if(row.kind==='repairs')run(async()=>{progressHistory.value=await request('repairs/'+row.id+'/progress',auth.value)})
 }
 function download(row:Row){
   run(async()=>{
@@ -247,7 +254,7 @@ onUnmounted(()=>{window.removeEventListener('resize',resize);graph?.dispose()})
               </el-table-column>
               <el-table-column label="操作" width="174" fixed="right">
                 <template #default="{row}">
-                  <div class="ops"><el-button link type="primary" @click="detail=row">详情</el-button>
+                  <div class="ops"><el-button link type="primary" @click="showDetail(row)">详情</el-button>
                     <el-button v-for="op in operations(key,row,role)" :key="op" link :type="op==='remove'?'danger':'primary'" :disabled="busy" @click="open(op,row)">{{actions[op][0]}}</el-button>
                     <el-button v-if="row.filename" link type="primary" @click="download(row)">下载</el-button></div>
                 </template>
@@ -262,6 +269,14 @@ onUnmounted(()=>{window.removeEventListener('resize',resize);graph?.dispose()})
       <dl v-if="detail"><template v-for="(value,field) in detail" :key="field">
         <template v-if="labels[String(field)]"><dt>{{labels[String(field)]}}</dt><dd>{{display(value)}}</dd></template>
       </template></dl>
+      <section v-if="detail?.kind==='repairs'" class="progress-history">
+        <h3>维修进度记录</h3>
+        <p v-if="!progressHistory.length">暂无进度记录</p>
+        <ol v-else><li v-for="event in progressHistory" :key="event.event_id">
+          <small>{{display(event.created_at)}} · {{event.actor_name}}</small>
+          <p>{{event.feedback}}</p>
+        </li></ol>
+      </section>
     </el-dialog>
     <el-dialog v-model="modal" :title="action?actions[action][0]:verb" width="min(94vw,560px)" top="6vh" destroy-on-close :close-on-click-modal="false">
       <div v-if="action==='quiz'" class="lesson"><p>{{target.content}}</p><strong>{{target.question}}</strong></div>

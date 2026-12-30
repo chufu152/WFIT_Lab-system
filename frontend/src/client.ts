@@ -1,6 +1,6 @@
 import type {Row} from './model'
-export async function request(path:string,session:Row,method='GET',body?:Row,download=false){
-  const headers:Row={}
+export async function request(path:string,session:Row,method='GET',body?:Row,download=false,extra:Row={}){
+  const headers:Row={...extra}
   if(session.token) headers.Authorization='Bearer '+session.token
   if(body) headers['Content-Type']='application/json'
   const cancel=new AbortController()
