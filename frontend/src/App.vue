@@ -11,7 +11,8 @@ const auth=ref<Row>({}), account=ref(''), password=ref('')
 const key=ref('home'), menu=ref(false), busy=ref(false), error=ref('')
 const data=ref<Record<string,Row[]>>({}), query=ref(''), filters=ref<Row>({})
 const modal=ref(false),action=ref(''),target=ref<Row>({}),form=ref<Row>({}),detail=ref<Row>()
-const page=ref(1), chart=ref<HTMLElement>()
+const counts=ref<Record<string,number>>({})
+const page=ref(1), chart=ref<HTMLElement>(), submissionKey=ref(''), progressHistory=ref<Row[]>([])
 const role=computed(()=>auth.value.role), current=computed(()=>pages[key.value])
 const nav=computed(()=>Object.keys(pages).filter(k=>pages[k].roles.split(' ').includes(role.value)))
 const groups=computed(()=>[...new Set(nav.value.map(k=>pages[k].group))])
@@ -37,23 +38,46 @@ function values(field:string){
 }
 function go(k:string){
   key.value=k; query.value='';filters.value={};page.value=1;menu.value=false;detail.value=undefined
+  if(auth.value.token)run(refresh)
 }
-function logout(){
-  auth.value={};data.value={};password.value='';form.value={};target.value={};modal.value=false;go('home');error.value=''
+async function logout(){
+  if(!auth.value.token)return
+  busy.value=true
+  try{await request('logout',auth.value,'POST')}
+  catch(e){if(!(e as Error).message.startsWith('会话已过期'))ElMessage.warning('服务端退出未确认，请联系管理员撤销会话')}
+  finally{resetSession();busy.value=false}
+}
+function resetSession(){
+  progressHistory.value=[];submissionKey.value=''
+  auth.value={};counts.value={};data.value={};password.value='';form.value={};target.value={};modal.value=false;go('home');error.value=''
 }
 async function run(fn:()=>Promise<void>){
   if(busy.value)return
   busy.value=true
   try{await fn()}catch(e){
     const msg=(e as Error).message
-    if(msg.startsWith('会话已过期'))logout()
+    if(msg.startsWith('会话已过期'))resetSession()
     ElMessage.error(msg)
   }finally{busy.value=false}
 }
 async function refresh(){
   try{
-    const results=await Promise.all(cards.value.map(async k=>[k,await request(k,auth.value)]))
-    data.value=Object.fromEntries(results);error.value=''
+    const home=key.value==='home'
+    const modules=home?cards.value:key.value==='stats'?['labs','courses','bookings','devices']:[...new Set(['labs',key.value])]
+    const session=auth.value
+    const count:Record<string,number>={}
+    const results=await Promise.all(modules.map(async k=>{
+      const size=home?7:200
+      const first:Row[]=await request(k+'?limit='+size+'&count=true',session,'GET',undefined,false,{},n=>count[k]=n)
+      // Keep the home screen bounded. Load only the selected module for client-side filters.
+      if(!home)for(let offset=size; offset<count[k]; offset+=size){
+        const batch:Row[]=await request(k+'?limit='+size+'&offset='+offset,session)
+        first.push(...batch)
+        if(batch.length<size)break
+      }
+      return [k,first]
+    }))
+    if(auth.value===session){data.value=Object.fromEntries(results);counts.value=count;error.value=''}
   }catch(e){error.value='数据加载失败，请刷新重试';throw e}
 }
 function login(){
@@ -64,10 +88,11 @@ function login(){
   })
 }
 async function open(op='',row:Row={}){
+  submissionKey.value=crypto.randomUUID()
   if(op==='remove'){
     try{await ElMessageBox.confirm('确认移除 '+row.lab+' 的这条记录？','确认操作',{type:'warning'})}catch{return}
     const path=key.value+'/'+row.id
-    return run(async()=>{await request(path,auth.value,'DELETE');ElMessage.success('已移除');await refresh()})
+    return run(async()=>{await request(path,auth.value,'DELETE',undefined,false,{'Idempotency-Key':submissionKey.value});ElMessage.success('已移除');await refresh()})
   }
   if(op==='reserve'){go('bookings');op=''}
   target.value=row;action.value=op
@@ -108,8 +133,10 @@ function submit(){
     if(body.attachment)body.filename=form.value.filename
     const op=action.value,id=target.value.id
     const path=key.value+(op==='edit'?'/'+id:op?'/'+id+'/actions/'+op:'')
-    const result=await request(path,auth.value,op==='edit'?'PUT':'POST',body)
-    modal.value=false;form.value={};page.value=1
+    const extra:Row={'Idempotency-Key':submissionKey.value || (submissionKey.value=crypto.randomUUID())}
+    if(op==='edit')extra['If-Match']=target.value.version
+    const result=await request(path,auth.value,op==='edit'?'PUT':'POST',body,false,extra)
+    modal.value=false;form.value={};page.value=1;submissionKey.value=''
     if(op==='quiz'){
       ElMessage({message:'本次考核'+result.result,type:result.result==='通过'?'success':'warning'})
     }else{
@@ -117,6 +144,10 @@ function submit(){
       await refresh()
     }
   })
+}
+function showDetail(row:Row){
+  detail.value=row;progressHistory.value=[]
+  if(row.kind==='repairs')run(async()=>{progressHistory.value=await request('repairs/'+row.id+'/progress',auth.value)})
 }
 function download(row:Row){
   run(async()=>{
@@ -202,7 +233,7 @@ onUnmounted(()=>{window.removeEventListener('resize',resize);graph?.dispose()})
         <template v-if="key==='home'">
           <div class="cards">
             <button v-for="k in cards.filter(x=>['labs','courses','repairs','checks','bookings'].includes(x)).slice(0,4)" :key="k" @click="go(k)" :disabled="busy">
-              <span>{{pages[k].title}}<b>↗</b></span><strong>{{data[k]?.length??'—'}}</strong><small>条记录</small>
+              <span>{{pages[k].title}}<b>↗</b></span><strong>{{counts[k]??data[k]?.length??'—'}}</strong><small>条记录</small>
             </button>
           </div>
           <section class="panel"><h3>近期登记</h3>
@@ -247,7 +278,7 @@ onUnmounted(()=>{window.removeEventListener('resize',resize);graph?.dispose()})
               </el-table-column>
               <el-table-column label="操作" width="174" fixed="right">
                 <template #default="{row}">
-                  <div class="ops"><el-button link type="primary" @click="detail=row">详情</el-button>
+                  <div class="ops"><el-button link type="primary" @click="showDetail(row)">详情</el-button>
                     <el-button v-for="op in operations(key,row,role)" :key="op" link :type="op==='remove'?'danger':'primary'" :disabled="busy" @click="open(op,row)">{{actions[op][0]}}</el-button>
                     <el-button v-if="row.filename" link type="primary" @click="download(row)">下载</el-button></div>
                 </template>
@@ -262,6 +293,14 @@ onUnmounted(()=>{window.removeEventListener('resize',resize);graph?.dispose()})
       <dl v-if="detail"><template v-for="(value,field) in detail" :key="field">
         <template v-if="labels[String(field)]"><dt>{{labels[String(field)]}}</dt><dd>{{display(value)}}</dd></template>
       </template></dl>
+      <section v-if="detail?.kind==='repairs'" class="progress-history">
+        <h3>维修进度记录</h3>
+        <p v-if="!progressHistory.length">暂无进度记录</p>
+        <ol v-else><li v-for="event in progressHistory" :key="event.event_id">
+          <small>{{display(event.created_at)}} · {{event.actor_name}}</small>
+          <p>{{event.feedback}}</p>
+        </li></ol>
+      </section>
     </el-dialog>
     <el-dialog v-model="modal" :title="action?actions[action][0]:verb" width="min(94vw,560px)" top="6vh" destroy-on-close :close-on-click-modal="false">
       <div v-if="action==='quiz'" class="lesson"><p>{{target.content}}</p><strong>{{target.question}}</strong></div>

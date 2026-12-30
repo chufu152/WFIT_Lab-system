@@ -3,7 +3,7 @@ package cn.wfit.lab;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.*;
-import java.util.function.Predicate;
+import java.util.function.Function;
 
 public final class Rules {
     public record User(String name, String role) {
@@ -24,9 +24,9 @@ public final class Rules {
             "reviews","materials","repairs","stocks","training","devices");
     private final User user;
     private final List<Map<String,String>> rows;
-    private final Predicate<String> worker;
-    public Rules(User user,List<Map<String,String>> rows,Predicate<String> worker) {
-        this.user=user; this.rows=rows; this.worker=worker;
+    private final Function<String,String> roleOf;
+    public Rules(User user,List<Map<String,String>> rows,Function<String,String> roleOf) {
+        this.user=user; this.rows=rows; this.roleOf=roleOf;
     }
     private boolean admin(){return user.is("ADMIN");}
     private boolean mine(Map<String,String> r){return user.name.equals(r.get("owner"));}
@@ -122,8 +122,13 @@ public final class Rules {
                 allow(admin() || user.is("TEACHER"));
                 slot(r,in,k); copy(r,in,"course");
                 r.put("teacher",admin()?required(in,"teacher"):user.name);
+                valid("TEACHER".equals(roleOf.apply(r.get("teacher"))),"教师账号不存在");
                 String names=Objects.toString(in.get("students"),"").replace('，',',').replaceAll("\\s+","");
                 valid(names.length()<=4000,"名单过长");
+                if(!names.isEmpty()){
+                    for(String student:names.split(","))
+                        valid("STUDENT".equals(roleOf.apply(student)),"学生账号不存在");
+                }
                 r.put("students",names);
                 yield "已安排";
             }
@@ -198,7 +203,7 @@ public final class Rules {
             }
             case "repairs/assign" -> {
                 allow(admin());state(r,"待派单");copy(r,in,"worker");
-                valid(worker.test(r.get("worker")),"维修账号不存在");yield "已派单";
+                valid("WORKER".equals(roleOf.apply(r.get("worker"))),"维修账号不存在");yield "已派单";
             }
             case "repairs/progress","repairs/finish" -> {
                 allow(user.is("WORKER") && user.name.equals(r.get("worker")));

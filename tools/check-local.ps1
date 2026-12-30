@@ -10,7 +10,7 @@ try {
     if ($LASTEXITCODE) {throw 'Java compilation failed'}
     & $java -cp $classes cn.wfit.lab.RulesCheck
     if ($LASTEXITCODE) {throw 'Java checks failed'}
-    node --test frontend/tests/model.test.mjs frontend/tests/import.test.mjs
+    node --test frontend/tests/model.test.mjs frontend/tests/import.test.mjs frontend/tests/client.test.mjs
     if ($LASTEXITCODE) {throw 'Frontend model checks failed'}
 } finally {
     Pop-Location
