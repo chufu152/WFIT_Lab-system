@@ -1,0 +1,23 @@
+CREATE TABLE IF NOT EXISTS lab_account (
+  username VARCHAR(80) COLLATE utf8mb4_bin PRIMARY KEY,
+  password_hash VARCHAR(100) NOT NULL,
+  role_name VARCHAR(16) NOT NULL,
+  CHECK (role_name IN ('ADMIN','TEACHER','STUDENT','WORKER'))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE TABLE IF NOT EXISTS lab_record (
+  id CHAR(36) PRIMARY KEY,
+  kind VARCHAR(20) NOT NULL,
+  owner_name VARCHAR(80) NOT NULL,
+  state_name VARCHAR(30) NOT NULL,
+  payload JSON NOT NULL,
+  added_at TIMESTAMP(6) DEFAULT CURRENT_TIMESTAMP(6),
+  INDEX by_owner(kind,owner_name),
+  INDEX by_state(kind,state_name)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE TABLE IF NOT EXISTS lab_file (
+  record_id CHAR(36) PRIMARY KEY,
+  ciphertext MEDIUMBLOB NOT NULL,
+  FOREIGN KEY(record_id) REFERENCES lab_record(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE TABLE IF NOT EXISTS lab_lock (id INT PRIMARY KEY) ENGINE=InnoDB;
+INSERT IGNORE INTO lab_lock(id) VALUES (1);

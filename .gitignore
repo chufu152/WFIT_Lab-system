@@ -1,0 +1,18 @@
+# 前端依赖与构建产物
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+
+# 后端构建产物
+backend/target/
+
+# 编译与日志
+*.class
+*.log
+
+# IDE 与系统文件
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db

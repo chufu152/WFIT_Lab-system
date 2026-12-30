@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>潍坊理工学院 · 实验室管理系统 · 本地演示</title>
+<link rel="stylesheet" href="/style.css">
+<style>
+body{margin:0}
+input,select,textarea{font:inherit;background:white;border:1px solid #d5dfeb;border-radius:7px;min-width:0;padding:8px;color:inherit}
+textarea{resize:vertical}
+dialog{color:inherit;border:0;width:min(94vw,530px);max-height:86dvh;box-shadow:0 14px 60px #17294433;border-radius:14px;padding:26px}
+dialog::backdrop{background:#10233e6b}
+dialog .heading{margin-bottom:14px}
+dialog label{display:grid;gap:6px;margin:14px 0}
+dialog form>button{width:100%;text-align:center}
+button.primary{border-radius:7px;padding:9px 16px;background:#225bc8;color:white}
+button.link{color:#205abc;padding:4px}
+table{width:100%;border-collapse:collapse;text-align:left;white-space:nowrap}
+th,td{padding:14px 13px;border-bottom:1px solid var(--line);max-width:270px;overflow:hidden;text-overflow:ellipsis}
+th{background:#f3f6fc;color:#526685;font-weight:500}
+.wrap{overflow:auto}
+.hero{position:relative;overflow:hidden;isolation:isolate;background:linear-gradient(115deg,#143b86,#2361cb 70%,#3c7be4);color:white;border-radius:14px;padding:27px 32px;margin-bottom:22px}
+.hero p,.hero small{color:#d8e9ff}
+.hero h2{margin:10px 0}
+.hero p{margin-bottom:0}
+.hero:after{content:'';position:absolute;right:3%;top:-30%;height:135%;aspect-ratio:1;transform:rotate(33deg) skew(-12deg);border:2px solid #aacfff88;box-shadow:12px 12px 0 #2764c9,13px 13px 0 #d2edff,26px 26px 0 #2764c9,27px 27px 0 #d2edff,40px 40px 0 #2764c9,41px 41px 0 #d2edff;z-index:-1}
+output{display:block;position:fixed;top:20px;left:50%;transform:translateX(-50%);max-width:95%;background:#112849;color:white;padding:11px 19px;border-radius:7px;z-index:20}
+output:empty,#error:empty{display:none}
+#error{color:#ad4217}
+header select{padding:5px}
+.cards button:first-child{color:inherit;background:white}
+.cards button:first-child :is(b,small){color:var(--muted)}
+meter{width:85px;vertical-align:middle;margin-right:7px}
+dt{color:#60708b}
+@media(max-width:680px){header{font-size:12px}header strong{display:none}.hero{padding:19px}.hero:after{opacity:.28}.filters input{max-width:100%}}
+</style></head>
+<body><div class="shell">
+<aside id="sidebar"></aside><div id="shade" hidden class="veil"></div>
+<main class="workspace">
+<header><button class="toggle" id="toggle" aria-label="展开导航">☰</button><strong>实验室管理系统</strong><div class="spacer"></div><em class="warn">本地演示 · 数据不保存</em>
+<select id="actor" aria-label="切换演示角色"><option value="admin">管理员</option><option value="teacher">教师</option><option value="student">学生</option><option value="worker">维修人员</option></select></header>
+<article id="content"></article></main>
+<dialog id="dialog"><div class="heading"><h3 id="title"></h3><div class="spacer"></div><button id="close">关闭 ×</button></div>
+<div id="fields"></div><p id="error" role="alert"></p></dialog><output id="notice"></output></div>
+<script type="module" src="/preview.js"></script></body></html>
